@@ -18,6 +18,7 @@ import PageToolbar from '../components/PageToolbar'
 import { filterFieldSx, primaryButtonSx, toolbarEqualFieldSx, toolbarButtonSx } from '../utils/layout'
 import { filterVacantBeds, normId } from '../utils/vacancyHelpers'
 import { loadBookings, loadCustomers, loadRooms } from '../services/dataService'
+import { validateIdentityFields } from '../utils/validators'
 import { bookingsApi } from '../services/endpoints'
 
 const LocationCell = ({ floorNumber, roomNumber, bedNumber }) => (
@@ -56,6 +57,7 @@ const BookingsContent = () => {
   const [bookingDate, setBookingDate] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [editForm, setEditForm] = useState(emptyEditForm)
+  const [editFormErrors, setEditFormErrors] = useState({})
   const [editSnapshot, setEditSnapshot] = useState(null)
   const updateEditForm = (patch) => setEditForm((prev) => ({ ...prev, ...patch }))
 
@@ -164,53 +166,86 @@ customer: customer ? {
     ])
   }
 
-  const handleSubmit = async (data) => {
+  const handleCreateBooking = async (data) => {
+    console.log('[Bookings] handleCreateBooking called', {
+      bedId: data.bedId,
+      floorId: data.floorId,
+      roomId: data.roomId,
+      hasPhoto: !!data.photo,
+      hasAadhaarFront: !!data.aadhaarFront,
+      hasAadhaarBack: !!data.aadhaarBack,
+    })
+
     if (!data.floorId || !data.roomId || !data.bedId) {
-      toast.error('Please select floor, room, and bed')
-      return
+      const message = 'Please select floor, room, and bed'
+      console.warn('[Bookings] missing location fields', data)
+      toast.error(message)
+      throw new Error(message)
     }
+
     const bed = beds.find((b) => String(b.id) === String(data.bedId))
-    if (!bed || !filterVacantBeds([bed]).length) {
-      toast.error('Selected bed is no longer available. Please choose another bed.')
+    console.log('[Bookings] bed lookup', { bedId: data.bedId, found: !!bed, bedStatus: bed?.status, bedsCount: beds.length })
+    if (bed && !filterVacantBeds([bed]).length) {
+      const message = 'Selected bed is no longer available. Please choose another bed.'
+      console.warn('[Bookings] bed unavailable in local cache', { bedId: data.bedId, bed })
+      toast.error(message)
       await vacancy.reload()
-      return
+      throw new Error(message)
+    }
+    if (!bed) {
+      console.warn('[Bookings] bed not in local cache — proceeding to API', { bedId: data.bedId })
+    }
+
+    const payload = {
+      name: data.name,
+      phone: data.phone,
+      address: data.address,
+      city: data.city,
+      state: data.state,
+      aadhaar: data.aadhaar,
+      pan: data.pan,
+      photo: data.photo,
+      aadhaarDoc: data.aadhaarDoc,
+      aadhaarFront: data.aadhaarFront,
+      aadhaarBack: data.aadhaarBack,
+      bedId: data.bedId,
+      stayType: data.stayType,
+      duration: data.duration,
+      durationLabel: data.durationLabel,
+      bedCost: data.bedCost,
+      totalAmount: data.totalAmount,
+      advancePaid: data.advancePaid,
+      balanceAmount: data.balanceAmount,
+      paymentType: data.advancePaymentType,
+      advancePaymentType: data.advancePaymentType,
+      advancePaymentDate: data.advancePaymentDate,
+      balancePaymentType: data.balancePaymentType,
+      balancePaymentDate: data.balancePaymentDate,
+      paymentStatus: data.paymentStatus,
+      checkInDateTime: data.checkInDateTime,
+      checkOutDateTime: data.checkOutDateTime || null,
     }
 
     try {
-      await bookingsApi.create({
-        name: data.name,
-        phone: data.phone,
-        address: data.address,
-        city: data.city,
-        state: data.state,
-        aadhaar: data.aadhaar,
-        pan: data.pan,
-        photo: data.photo,
-        aadhaarDoc: data.aadhaarDoc,
-        aadhaarFront: data.aadhaarFront,
-        aadhaarBack: data.aadhaarBack,
-        bedId: data.bedId,
-        stayType: data.stayType,
-        duration: data.duration,
-        durationLabel: data.durationLabel,
-        bedCost: data.bedCost,
-        totalAmount: data.totalAmount,
-        advancePaid: data.advancePaid,
-        balanceAmount: data.balanceAmount,
-        paymentType: data.advancePaymentType,
-        advancePaymentType: data.advancePaymentType,
-        advancePaymentDate: data.advancePaymentDate,
-        balancePaymentType: data.balancePaymentType,
-        balancePaymentDate: data.balancePaymentDate,
-        paymentStatus: data.paymentStatus,
-        checkInDateTime: data.checkInDateTime,
-        checkOutDateTime: data.checkOutDateTime || null,
-      })
+      console.log('[Bookings] before bookingsApi.create()', payload)
+      await bookingsApi.create(payload)
+      console.log('[Bookings] after bookingsApi.create() success')
       await reloadBookingData()
       toast.success('Booking created successfully')
       setDrawerOpen(false)
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create booking')
+      console.error('[Bookings] Booking Error:', err)
+      console.error(err.response)
+      console.error(err.response?.data)
+      console.error(err.stack)
+
+      toast.error(
+        err.response?.data?.message
+        || err.response?.data?.error
+        || err.message
+        || 'Booking creation failed',
+      )
+      throw err
     }
   }
 
@@ -241,6 +276,7 @@ customer: customer ? {
     }
     setEditSnapshot(snapshot)
     setEditBooking(b)
+    setEditFormErrors({})
     setEditForm({
       name: b.customerName || customer?.name || '',
       phone: customer?.phone || b.phone || '',
@@ -275,6 +311,13 @@ customer: customer ? {
 
   const handleEditSave = async () => {
     if (!editBooking) return
+
+    const identityErrors = validateIdentityFields(editForm)
+    if (Object.keys(identityErrors).length) {
+      setEditFormErrors(identityErrors)
+      return
+    }
+    setEditFormErrors({})
 
     const shiftStarted = editForm.newFloorId || editForm.newRoomId || editForm.newBedId
     if (shiftStarted) {
@@ -537,7 +580,7 @@ customer: customer ? {
             rooms={rooms}
             beds={beds}
             loading={roomsLoading}
-            onSubmit={handleSubmit}
+            onSubmit={handleCreateBooking}
             onCancel={() => setDrawerOpen(false)}
           />
         )}
@@ -575,12 +618,12 @@ customer: customer ? {
 
       <RightDrawer
         open={!!editBooking}
-        onClose={() => { setEditBooking(null); setEditSnapshot(null); setEditForm(emptyEditForm) }}
+        onClose={() => { setEditBooking(null); setEditSnapshot(null); setEditForm(emptyEditForm); setEditFormErrors({}) }}
         title={`Edit Booking — ${editBooking?.customerName || ''}`}
         variant="booking"
         footer={
           <>
-            <Button onClick={() => { setEditBooking(null); setEditSnapshot(null); setEditForm(emptyEditForm) }} sx={{ height: 44 }}>
+            <Button onClick={() => { setEditBooking(null); setEditSnapshot(null); setEditForm(emptyEditForm); setEditFormErrors({}) }} sx={{ height: 44 }}>
               Cancel
             </Button>
             <Button variant="contained" onClick={handleEditSave} sx={primaryButtonSx}>
@@ -598,6 +641,14 @@ customer: customer ? {
             beds={beds}
             form={editForm}
             onChange={updateEditForm}
+            errors={editFormErrors}
+            onBlurField={(field) => {
+              const fieldErrors = validateIdentityFields(editForm)
+              setEditFormErrors((prev) => ({
+                ...prev,
+                [field]: fieldErrors[field] || undefined,
+              }))
+            }}
           />
         )}
       </RightDrawer>

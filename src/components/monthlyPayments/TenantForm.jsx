@@ -2,13 +2,16 @@ import { useState, useEffect, useMemo } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { TextField, Button, MenuItem, Typography, Box } from '@mui/material'
 import dayjs from 'dayjs'
+import toast from 'react-hot-toast'
 import { formatCurrency } from '../../utils/helpers'
 import { fileStateFromUrl, resolveImageForSubmit } from '../../utils/fileHelpers'
-import { getVacantFloors, getVacantRooms, getVacantBedsForRoom, filterVacantBeds, enrichBedsWithRooms, normId } from '../../utils/vacancyHelpers'
+import { getVacantFloors, getVacantRooms, getVacantBedsForRoom, filterVacantBeds, enrichBedsWithRooms } from '../../utils/vacancyHelpers'
 import { fieldSx, primaryButtonSx, drawerFormStackSx, amountFieldSx, drawerSectionSx, drawerSelectMenuProps } from '../../utils/layout'
+import { rhfRequired, rhfMobileRules, rhfAadhaarRules, rhfPanRules, validateRequiredUpload, requiredLabel } from '../../utils/validators'
 import DateTimeSplitField, { combineDateAndTime, splitDateTime } from '../DateTimeSplitField'
 import DatePickerField from '../DatePickerField'
 import FileUpload from '../FileUpload'
+import FormField from '../FormField'
 
 const selectMenuProps = drawerSelectMenuProps
 
@@ -77,12 +80,9 @@ export const buildTenantFormDefaults = (tenant, customer, booking, beds = [], fl
 
 const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer, booking, editMode = false, loading = false }) => {
   const [photoFile, setPhotoFile] = useState(null)
-  useEffect(() => {
-    console.log("Tenant photoFile");
-    console.log(photoFile);
-}, [photoFile]);
   const [aadhaarFile, setAadhaarFile] = useState(null)
   const [aadhaarBackFile, setAadhaarBackFile] = useState(null)
+  const [fileErrors, setFileErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
 
   const defaults = useMemo(
@@ -90,7 +90,11 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
     [tenant, customer, booking, beds, floors],
   )
 
-  const { control, handleSubmit, watch, setValue, reset, formState: { errors } } = useForm({ defaultValues: defaults })
+  const { control, handleSubmit, watch, setValue, reset, formState: { errors } } = useForm({
+    mode: 'onBlur',
+    reValidateMode: 'onChange',
+    defaultValues: defaults,
+  })
 
   useEffect(() => {
     reset(defaults)
@@ -157,29 +161,39 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
   const currentBed = enrichedBeds.find((b) => String(b.id) === String(currentBedId))
   const selectedBedData = enrichedBeds.find((b) => String(b.id) === String(selectedBed))
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return
-    console.log('floors', floors)
-    console.log('rooms', rooms)
-    console.log('beds', beds)
-    console.log('vacantBedsList', availableBeds)
-    console.log('vacantFloors', vacantFloors)
-    console.log('vacantRooms', vacantRooms)
-    console.log('filteredBeds', filteredBeds)
-    console.log('selectedFloor', selectedFloor)
-    console.log('selectedRoom', selectedRoom)
-    console.log('selectedBed', selectedBed)
-  }, [floors, rooms, beds, availableBeds, vacantFloors, vacantRooms, filteredBeds, selectedFloor, selectedRoom, selectedBed])
-
   useEffect(() => { if (!editMode) { setValue('roomId', ''); setValue('bedId', '') } }, [selectedFloor, setValue, editMode])
   useEffect(() => { if (!editMode) setValue('bedId', '') }, [selectedRoom, setValue, editMode])
   useEffect(() => {
     if (monthlyRent > 0) setValue('totalAmount', monthlyRent)
   }, [monthlyRent, setValue])
 
+  const clearFileError = (key) => {
+    setFileErrors((prev) => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const validateFiles = () => {
+    const nextErrors = {}
+    const photoResult = validateRequiredUpload(photoFile)
+    if (photoResult !== true) nextErrors.photo = photoResult
+    const aadhaarResult = validateRequiredUpload(aadhaarFile)
+    if (aadhaarResult !== true) nextErrors.aadhaarFront = aadhaarResult
+    const aadhaarBackResult = validateRequiredUpload(aadhaarBackFile)
+    if (aadhaarBackResult !== true) nextErrors.aadhaarBack = aadhaarBackResult
+    setFileErrors(nextErrors)
+    return Object.keys(nextErrors).length === 0
+  }
+
   const handleFormSubmit = async (data) => {
+    if (!validateFiles()) return
+
     const advance = Number(data.advancePaid) || 0
     if (advance > 0 && !data.paymentDate) {
+      toast.error(requiredLabel('Advance paid date'))
       return
     }
 
@@ -250,24 +264,24 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
         </Typography>
       )}
       <Section title="Customer Information">
-        <Field control={control} name="name" label="Full Name" rules={{ required: 'Name is required' }} errors={errors} />
-        <Field control={control} name="phone" label="Phone Number" rules={{ required: 'Phone is required' }} errors={errors} />
-        <Field control={control} name="address" label="Address" rules={{ required: 'Address is required' }} errors={errors} />
-        <Field control={control} name="city" label="City" rules={{ required: 'City is required' }} errors={errors} />
-        <Field control={control} name="state" label="State" rules={{ required: 'State is required' }} errors={errors} />
+        <FormField control={control} name="name" label="Full Name" rules={rhfRequired('Name')} errors={errors} required />
+        <FormField control={control} name="phone" label="Mobile Number" rules={rhfMobileRules} errors={errors} required inputType="mobile" />
+        <FormField control={control} name="address" label="Address" rules={rhfRequired('Address')} errors={errors} required />
+        <FormField control={control} name="city" label="City" rules={rhfRequired('City')} errors={errors} required />
+        <FormField control={control} name="state" label="State" rules={rhfRequired('State')} errors={errors} required />
       </Section>
 
       <Section title="Identity Information">
-        <Field control={control} name="aadhaar" label="Aadhaar Number" rules={{ required: 'Aadhaar is required', minLength: { value: 12, message: 'Must be 12 digits' } }} errors={errors} />
-        <Field control={control} name="pan" label="PAN Number" rules={{ required: 'PAN is required' }} errors={errors} />
+        <FormField control={control} name="aadhaar" label="Aadhaar Number" rules={rhfAadhaarRules} errors={errors} required inputType="aadhaar" />
+        <FormField control={control} name="pan" label="PAN Number" rules={rhfPanRules} errors={errors} required inputType="pan" />
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Photo" value={photoFile} onChange={setPhotoFile} accept="image/*" captureMode="user" />
+          <FileUpload label="Photo" value={photoFile} onChange={(value) => { setPhotoFile(value); clearFileError('photo') }} accept="image/*" captureMode="user" required error={fileErrors.photo} />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Aadhaar Front" value={aadhaarFile} onChange={setAadhaarFile} accept="image/*" />
+          <FileUpload label="Aadhaar Front" value={aadhaarFile} onChange={(value) => { setAadhaarFile(value); clearFileError('aadhaarFront') }} accept="image/*" required error={fileErrors.aadhaarFront} />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Aadhaar Back" value={aadhaarBackFile} onChange={setAadhaarBackFile} accept="image/*" />
+          <FileUpload label="Aadhaar Back" value={aadhaarBackFile} onChange={(value) => { setAadhaarBackFile(value); clearFileError('aadhaarBack') }} accept="image/*" required error={fileErrors.aadhaarBack} />
         </Box>
       </Section>
 
@@ -286,6 +300,7 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
                 select
                 fullWidth
                 label="Floor"
+                required
                 error={!!errors.floorId}
                 helperText={errors.floorId?.message || (vacantFloors.length === 0 ? 'No floors with vacant beds' : '')}
                 sx={fieldSx}
@@ -307,6 +322,7 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
                 select
                 fullWidth
                 label="Room"
+                required
                 disabled={!selectedFloor}
                 error={!!errors.roomId}
                 helperText={
@@ -340,6 +356,7 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
                 select
                 fullWidth
                 label="Bed"
+                required
                 disabled={!selectedRoom}
                 error={!!errors.bedId}
                 helperText={
@@ -432,6 +449,7 @@ const TenantForm = ({ floors, rooms, beds, onSubmit, onCancel, tenant, customer,
             {...field}
             type="number"
             label="Monthly Rent (₹)"
+            required
             value={field.value}
             onChange={(e) => field.onChange(e.target.value)}
             error={!!errors.monthlyRent}
@@ -479,12 +497,6 @@ const Section = ({ title, children }) => (
     <Typography variant="subtitle2" sx={{ fontFamily: 'Poppins', fontWeight: 600, mb: 1, color: '#0f172a', fontSize: '0.8125rem' }}>{title}</Typography>
     <Box sx={drawerFormStackSx}>{children}</Box>
   </Box>
-)
-
-const Field = ({ control, name, label, rules, errors, type = 'text' }) => (
-  <Controller name={name} control={control} rules={rules} render={({ field }) => (
-    <TextField {...field} label={label} type={type} fullWidth error={!!errors[name]} helperText={errors[name]?.message} sx={fieldSx} />
-  )} />
 )
 
 export default TenantForm

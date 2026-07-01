@@ -43,6 +43,11 @@ export const expensesApi = {
     console.log('API Request Started: GET /expenses')
     return unwrap(await api.get('/expenses', { params }))
   },
+  downloadPdf: async (params) => {
+    console.log('API Request Started: GET /expenses/pdf')
+    const res = await api.get('/expenses/pdf', { params, responseType: 'blob' })
+    return res.data
+  },
   create: async (data) => {
     console.log('API Request Started: POST /expenses')
     return unwrap(await api.post('/expenses', data))
@@ -197,6 +202,18 @@ export const accountsApi = {
   summary: async (params) => {
     console.log('API Request Started: GET /accounts/summary')
     return unwrap(await api.get('/accounts/summary', { params }))
+  },
+}
+
+export const incomeApi = {
+  list: async (params) => {
+    console.log('API Request Started: GET /income')
+    return unwrap(await api.get('/income', { params }))
+  },
+  downloadPdf: async (params) => {
+    console.log('API Request Started: GET /income/pdf')
+    const res = await api.get('/income/pdf', { params, responseType: 'blob' })
+    return res.data
   },
 }
 

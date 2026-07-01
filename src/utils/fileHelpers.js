@@ -76,24 +76,36 @@ export const uploadImageFile = async (file, field = 'photo') => {
  * Resolve the URL to persist: upload new file (or base64 fallback), keep existing, or null if removed.
  */
 export const resolveImageForSubmit = async (fileState, _existingUrl, field) => {
-  // if (fileState === null) return null
-  if (!fileState) return null
+  if (!fileState) {
+    console.log(`[resolveImageForSubmit] ${field}: no fileState, returning null`)
+    return null
+  }
 
   let file = fileState?.file || null
   if (!file && fileState?.preview?.startsWith('data:image/')) {
     file = dataUrlToFile(fileState.preview, `${field}-${Date.now()}.jpg`)
   }
 
-  if (file) {
-    return uploadImageFile(file, field)
+  try {
+    if (file) {
+      const url = await uploadImageFile(file, field)
+      console.log(`[resolveImageForSubmit] ${field}: uploaded`, url ? 'ok' : 'empty')
+      return url
+    }
+    if (fileState?.existingUrl) {
+      console.log(`[resolveImageForSubmit] ${field}: using existingUrl`)
+      return fileState.existingUrl
+    }
+    if (fileState?.preview && !fileState.preview.startsWith('blob:')) {
+      console.log(`[resolveImageForSubmit] ${field}: using preview url`)
+      return fileState.preview
+    }
+    console.log(`[resolveImageForSubmit] ${field}: no file resolved, returning null`)
+    return null
+  } catch (err) {
+    console.error(`[resolveImageForSubmit] ${field} failed:`, err)
+    throw err
   }
-  if (fileState?.existingUrl) {
-    return fileState.existingUrl
-  }
-  if (fileState?.preview && !fileState.preview.startsWith('blob:')) {
-    return fileState.preview
-  }
-  return null
 }
 
 /** Upload multiple identity proof images; returns array of URLs. */

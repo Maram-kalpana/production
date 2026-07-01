@@ -1,5 +1,6 @@
 const { query, getConnection } = require('../config/db')
 const { generateId } = require('../utils/helpers')
+const { validateCustomerIdentity } = require('../utils/validators')
 const mapCustomer = (row) => ({
   id: row.id,
   name: row.name,
@@ -56,6 +57,8 @@ const getCustomerById = async (id) => {
 }
 
 const createCustomer = async (data) => {
+  validateCustomerIdentity(data, { requireImages: false })
+
   const id = data.id || generateId('cust')
   await query(
     `INSERT INTO customers (id, name, phone, email, address, city, state, aadhaar, pan,
@@ -76,6 +79,8 @@ const createCustomer = async (data) => {
 }
 
 const updateCustomer = async (id, data) => {
+  validateCustomerIdentity(data, { requireImages: false })
+
   await query(
     `UPDATE customers SET name=?, phone=?, email=?, address=?, city=?, state=?, aadhaar=?, pan=?,
       photo_url=?, aadhaar_doc_url=?, aadhaar_front_url=?, aadhaar_back_url=?, pan_doc_url=?,

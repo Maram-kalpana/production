@@ -40,7 +40,11 @@ const DateTimeSplitField = ({
 export const combineDateAndTime = (date, time) => {
   if (!date) return ''
   const t = time || '00:00'
-  return new Date(`${date}T${t}`).toISOString()
+  const parsed = new Date(`${date}T${t}`)
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid date/time: ${date} ${t}`)
+  }
+  return parsed.toISOString()
 }
 
 export const splitDateTime = (iso) => {

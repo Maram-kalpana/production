@@ -1,5 +1,6 @@
 const { query, getConnection } = require('../config/db')
 const { generateId, getMonthYearLabel } = require('../utils/helpers')
+const { validateCustomerIdentity } = require('../utils/validators')
 const {
   computePaymentStatus,
   validateSplitPayments,
@@ -343,6 +344,8 @@ const getCollectionSummary = async ({ month, year } = {}) => {
 }
 
 const createTenant = async (data) => {
+  validateCustomerIdentity({ ...data, name: data.customerName || data.name }, { requireImages: true })
+
   const conn = await getConnection()
   try {
     await conn.beginTransaction()
@@ -465,6 +468,10 @@ const listPending = async () => {
 const listPaid = async () => listDues({ status: 'paid' })
 
 const updateTenant = async (id, data) => {
+  if (data.name || data.customerName || data.phone || data.aadhaar || data.pan) {
+    validateCustomerIdentity({ ...data, name: data.customerName || data.name }, { requireImages: false })
+  }
+
   const nullish = (v) => (v === undefined ? null : v)
   const conn = await getConnection()
 

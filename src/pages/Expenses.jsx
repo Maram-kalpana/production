@@ -1,23 +1,24 @@
-import { useState, useMemo, useEffect } from 'react'
-import { Button, IconButton, TextField, Dialog, DialogTitle, DialogContent, Stack, Typography, Box } from '@mui/material'
-import { Plus, Pencil, Trash2, Eye } from 'lucide-react'
+import { useState, useMemo, useCallback } from 'react'
+import { Button, IconButton, TextField, Dialog, DialogTitle, DialogContent, Stack, Typography, Box, CircularProgress } from '@mui/material'
+import { Plus, Pencil, Trash2, Eye, Download } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PageTransition from '../components/PageTransition'
 import MuiDataGrid from '../components/MuiDataGrid'
 import DatePickerField from '../components/DatePickerField'
 import RightDrawer from '../components/RightDrawer'
 import DrawerFormStack from '../components/DrawerFormStack'
+import FilterSection from '../components/FilterSection'
 import { useExpenses, useAppDispatch } from '../hooks/useStore'
 import { loadExpenses } from '../services/dataService'
 import { expensesApi } from '../services/endpoints'
 import { formatCurrency, formatDate, getImageSrc } from '../utils/helpers'
 import { fileStateFromUrl, resolveImageForSubmit } from '../utils/fileHelpers'
 import PageToolbar from '../components/PageToolbar'
-import { filterFieldSx, fieldSx, primaryButtonSx, expenseFilterFieldSx, toolbarButtonSx } from '../utils/layout'
+import { fieldSx, primaryButtonSx, expenseFilterFieldSx, toolbarButtonSx } from '../utils/layout'
 import { GridActions } from '../components/tableCells'
 import FileUpload from '../components/FileUpload'
-
-const compactFilterSx = expenseFilterFieldSx
+import { buildListParams, downloadBlob, useAutoListFilters, validateDateRange } from '../utils/reportHelpers'
+import { validateExpenseForm } from '../utils/validators'
 
 const TYPE_LABELS = {
   maintenance: 'Maintenance',
@@ -35,6 +36,18 @@ const emptyForm = {
   receipt: null,
 }
 
+const emptyFilters = {
+  fromDate: '',
+  toDate: '',
+  search: '',
+}
+
+const filterItemSx = {
+  flex: { xs: '1 1 calc(50% - 8px)', lg: '0 0 auto' },
+  minWidth: { xs: 0, lg: 130 },
+  maxWidth: { lg: 150 },
+}
+
 const Expenses = () => {
   const expensesData = useExpenses()
   const dispatch = useAppDispatch()
@@ -42,51 +55,49 @@ const Expenses = () => {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editExpense, setEditExpense] = useState(null)
   const [form, setForm] = useState(emptyForm)
+  const [formErrors, setFormErrors] = useState({})
+  const [touched, setTouched] = useState({})
   const [receiptFile, setReceiptFile] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [viewExpense, setViewExpense] = useState(null)
-  const [filterDate, setFilterDate] = useState('')
-  const [searchDescription, setSearchDescription] = useState('')
+  const [totalAmount, setTotalAmount] = useState(0)
+  const [totalRecords, setTotalRecords] = useState(0)
+  const [downloading, setDownloading] = useState(false)
 
   const expensesList = expensesData?.list || []
 
-  useEffect(() => {
-    loadExpenses(dispatch).catch(console.error)
+  const fetchExpenses = useCallback(async (filterParams) => {
+    try {
+      const data = await loadExpenses(dispatch, buildListParams({
+        ...filterParams,
+        limit: 500,
+        sortBy: 'date',
+        sortOrder: 'desc',
+      }))
+      setTotalAmount(data?.totalAmount || 0)
+      setTotalRecords(data?.total || (data?.list?.length ?? 0))
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to load expenses')
+      setTotalAmount(0)
+      setTotalRecords(0)
+    }
   }, [dispatch])
+
+  const { filters, updateFilters, loading, debouncedSearch } = useAutoListFilters(fetchExpenses, emptyFilters)
 
   const updateForm = (patch) => setForm((prev) => ({ ...prev, ...patch }))
 
-  const filteredExpenses = useMemo(() => {
-    // Make a copy so Redux state isn't mutated
-    let result = Array.isArray(expensesList) ? [...expensesList] : []
-  
-    if (searchDescription) {
-      const search = searchDescription.toLowerCase()
-  
-      result = result.filter(
-        (e) =>
-          e.description?.toLowerCase().includes(search) ||
-          e.type?.toLowerCase().includes(search)
-      )
-    }
-  
-    if (filterDate) {
-      result = result.filter((e) => e.date === filterDate)
-    }
-  
-    result.sort((a, b) => {
-      const ta = a?.date ? new Date(a.date).getTime() : 0
-      const tb = b?.date ? new Date(b.date).getTime() : 0
-  
-      return tb - ta
-    })
-  
-    return result
-  }, [expensesList, filterDate, searchDescription])
+  const validateFormState = () => validateExpenseForm(form, receiptFile, { requireReceipt: true })
+
+  const touchField = (field) => {
+    setTouched((prev) => ({ ...prev, [field]: true }))
+    const errors = validateFormState()
+    setFormErrors((prev) => ({ ...prev, [field]: errors[field] }))
+  }
 
   const tableRows = useMemo(
     () =>
-      filteredExpenses.map((e) => ({
+      expensesList.map((e) => ({
         id: e.id,
         type: TYPE_LABELS[e.type] || e.type || '—',
         date: e.date,
@@ -94,12 +105,35 @@ const Expenses = () => {
         description: e.description || '—',
         expense: e,
       })),
-    [filteredExpenses],
+    [expensesList],
   )
 
-  const totalAmount = filteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0)
+  const handleDownloadPdf = async () => {
+    const dateError = validateDateRange(filters.fromDate, filters.toDate)
+    if (dateError) {
+      toast.error(dateError)
+      return
+    }
+    setDownloading(true)
+    try {
+      const blob = await expensesApi.downloadPdf(buildListParams({
+        ...filters,
+        search: debouncedSearch,
+        sortBy: 'date',
+        sortOrder: 'desc',
+      }))
+      downloadBlob(blob, `expense-report-${new Date().toISOString().split('T')[0]}.pdf`)
+      toast.success('Expense report downloaded')
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to download expense report')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   const handleOpenDrawer = (expense = null) => {
+    setFormErrors({})
+    setTouched({})
     if (expense) {
       setEditExpense(expense)
       setForm({
@@ -113,6 +147,7 @@ const Expenses = () => {
     } else {
       setEditExpense(null)
       setForm(emptyForm)
+      setReceiptFile(null)
     }
     setDrawerOpen(true)
   }
@@ -121,14 +156,21 @@ const Expenses = () => {
     setDrawerOpen(false)
     setEditExpense(null)
     setForm(emptyForm)
+    setFormErrors({})
+    setTouched({})
     setReceiptFile(null)
   }
 
   const handleSave = async () => {
-    if (!form.type?.trim() || !form.date || !form.amount) {
-      toast.error('Please fill in all required fields')
-      return
-    }
+    const errors = validateExpenseForm(form, receiptFile, { requireReceipt: true })
+    setFormErrors(errors)
+    setTouched({
+      type: true,
+      date: true,
+      amount: true,
+      receipt: true,
+    })
+    if (Object.keys(errors).length) return
 
     try {
       const receipt = await resolveImageForSubmit(receiptFile, editExpense?.receipt, 'receipt')
@@ -140,9 +182,6 @@ const Expenses = () => {
         receipt,
       }
 
-      console.log('Submitting Data:', payload)
-      console.log('Images:', { receipt })
-
       if (editExpense) {
         await expensesApi.update(editExpense.id, payload)
         toast.success('Expense updated successfully')
@@ -150,7 +189,7 @@ const Expenses = () => {
         await expensesApi.create(payload)
         toast.success('Expense added successfully')
       }
-      await loadExpenses(dispatch)
+      await fetchExpenses({ ...filters, search: debouncedSearch })
       handleCloseDrawer()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to save expense')
@@ -161,7 +200,7 @@ const Expenses = () => {
     if (deleteConfirm) {
       try {
         await expensesApi.remove(deleteConfirm.id)
-        await loadExpenses(dispatch)
+        await fetchExpenses({ ...filters, search: debouncedSearch })
         toast.success('Expense deleted successfully')
         setDeleteConfirm(null)
       } catch (err) {
@@ -229,65 +268,198 @@ const Expenses = () => {
     },
   ]
 
+  const filterKey = `${filters.fromDate}|${filters.toDate}|${debouncedSearch}`
+
+  const totalBox = (
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        px: 1.5,
+        py: 0.75,
+        minHeight: 40,
+        borderRadius: 1,
+        border: '1px solid #e2e8f0',
+        bgcolor: '#f8fafc',
+        flexShrink: 0,
+        ...filterItemSx,
+      }}
+    >
+      <Typography variant="caption" sx={{ color: '#64748b', lineHeight: 1.2, fontSize: '0.6875rem' }}>
+        Total ({totalRecords})
+      </Typography>
+      <Typography variant="body2" sx={{ fontWeight: 600, color: '#0f172a', lineHeight: 1.3, fontSize: '0.8125rem' }}>
+        {formatCurrency(totalAmount)}
+      </Typography>
+    </Box>
+  )
+
   return (
     <PageTransition className="page-container">
       <div className="flex flex-col gap-4">
+      <FilterSection>
+  {/* Mobile Layout */}
+  <Box
+    sx={{
+      display: { xs: 'flex', lg: 'none' },
+      flexDirection: 'column',
+      gap: 2,
+      width: '100%',
+    }}
+  >
+    {/* Row 1 */}
+    <Box sx={{ display: 'flex', gap: 2 }}>
+      <DatePickerField
+        label="From "
+        value={filters.fromDate}
+        onChange={(fromDate) => updateFilters({ fromDate })}
+        sx={{ ...expenseFilterFieldSx, flex: 1 }}
+      />
+
+      <DatePickerField
+        label="To "
+        value={filters.toDate}
+        onChange={(toDate) => updateFilters({ toDate })}
+        sx={{ ...expenseFilterFieldSx, flex: 1 }}
+      />
+    </Box>
+
+    {/* Row 2 */}
+    <Box sx={{ display: 'flex', gap: 2 }}>
+      <TextField
+        label="Search"
+        placeholder="Search..."
+        value={filters.search}
+        onChange={(e) => updateFilters({ search: e.target.value })}
+        size="small"
+        sx={{ ...expenseFilterFieldSx, flex: 1 }}
+      />
+
+      <Button
+        variant="outlined"
+        startIcon={downloading ? <CircularProgress size={10} /> : <Download size={16} />}
+        onClick={handleDownloadPdf}
+        disabled={downloading || loading}
+        sx={{
+          flex: 1,
+          height: 45,
+          whiteSpace: 'nowrap',
+        }}
+       
+      >
+         PDF
+      </Button>
+    </Box>
+
+    {/* Row 3 */}
+    <Box sx={{ display: 'flex', gap: 2 }}>
+      <Box
+        sx={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          px: 2,
+          border: '1px solid #e2e8f0',
+          borderRadius: 1,
+          bgcolor: '#f8fafc',
+          minHeight: 44,
+        }}
+      >
+        <Typography variant="caption">
+          Total ({totalRecords})
+        </Typography>
+
+        <Typography fontWeight={600}>
+          {formatCurrency(totalAmount)}
+        </Typography>
+      </Box>
+
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => handleOpenDrawer()}
+        sx={{
+          flex: 1,
+          ...toolbarButtonSx,
+        }}
+      >
+        Add
+      </Button>
+    </Box>
+  </Box>
+
+  {/* Desktop Layout */}
+  <Box
+    sx={{
+      display: { xs: 'none', lg: 'flex' },
+      alignItems: 'center',
+      gap: 2,
+      width: '100%',
+      flexWrap: 'nowrap',
+    }}
+  >
+    <DatePickerField
+      label="From Date"
+      value={filters.fromDate}
+      onChange={(fromDate) => updateFilters({ fromDate })}
+      sx={expenseFilterFieldSx}
+    />
+
+    <DatePickerField
+      label="To Date"
+      value={filters.toDate}
+      onChange={(toDate) => updateFilters({ toDate })}
+      sx={expenseFilterFieldSx}
+    />
+
+    <TextField
+      label="Search"
+      placeholder="Search type, description..."
+      value={filters.search}
+      onChange={(e) => updateFilters({ search: e.target.value })}
+      size="small"
+      sx={{ ...expenseFilterFieldSx, minWidth: 200 }}
+    />
+
+    <Button
+      variant="outlined"
+      startIcon={downloading ? <CircularProgress size={16} /> : <Download size={16} />}
+      onClick={handleDownloadPdf}
+      disabled={downloading || loading}
+      sx={{ height: 44 }}
+    >
+      Download PDF
+    </Button>
+
+    {totalBox}
+  </Box>
+</FilterSection>
+
         <PageToolbar
-          filters={(
-            <>
-              <DatePickerField
-                label="Date"
-                value={filterDate}
-                onChange={setFilterDate}
-                sx={expenseFilterFieldSx}
-              />
-              <TextField
-                label="Search"
-                placeholder="Search..."
-                value={searchDescription}
-                onChange={(e) => setSearchDescription(e.target.value)}
-                size="small"
-                sx={expenseFilterFieldSx}
-              />
-              <Box
-                sx={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'center',
-                  px: 1.5,
-                  py: 0.75,
-                  minHeight: 40,
-                  borderRadius: 1,
-                  border: '1px solid #e2e8f0',
-                  bgcolor: '#f8fafc',
-                  flexShrink: 0,
-                  minWidth: { xs: 90, sm: 110 },
-                }}
-              >
-                <Typography variant="caption" sx={{ color: '#64748b', lineHeight: 1.2, fontSize: '0.6875rem' }}>
-                  Total ({filteredExpenses.length})
-                </Typography>
-                <Typography variant="body2" sx={{ fontWeight: 600, color: '#0f172a', lineHeight: 1.3, fontSize: '0.8125rem' }}>
-                  {formatCurrency(totalAmount)}
-                </Typography>
-              </Box>
-            </>
-          )}
+          sx={{ display: { xs: 'none', lg: 'flex' } }}
           action={(
             <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => handleOpenDrawer()} sx={toolbarButtonSx}>
-              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Add Expense</Box>
-              <Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>Add</Box>
+              Add Expense
             </Button>
           )}
         />
 
-        <MuiDataGrid
-          rows={tableRows}
-          columns={columns}
-          compactColumns={compactColumns}
-          noHorizontalScroll
-          onRowClick={(row) => setViewExpense(row.expense)}
-        />
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+            <CircularProgress size={32} />
+          </Box>
+        ) : (
+          <MuiDataGrid
+            rows={tableRows}
+            columns={columns}
+            compactColumns={compactColumns}
+            noHorizontalScroll
+            onRowClick={(row) => setViewExpense(row.expense)}
+            filterKey={filterKey}
+          />
+        )}
       </div>
 
       <RightDrawer
@@ -309,8 +481,11 @@ const Expenses = () => {
             label="Expense Type"
             value={form.type}
             onChange={(e) => updateForm({ type: e.target.value })}
+            onBlur={() => touchField('type')}
             fullWidth
             required
+            error={!!formErrors.type && touched.type}
+            helperText={touched.type ? formErrors.type : ''}
             placeholder="e.g. Maintenance, Utilities..."
             sx={fieldSx}
           />
@@ -319,7 +494,16 @@ const Expenses = () => {
             label="Date"
             value={form.date}
             onChange={(date) => updateForm({ date })}
-            slotProps={{ textField: { fullWidth: true, required: true, sx: fieldSx } }}
+            slotProps={{
+              textField: {
+                fullWidth: true,
+                required: true,
+                sx: fieldSx,
+                error: !!formErrors.date && touched.date,
+                helperText: touched.date ? formErrors.date : '',
+                onBlur: () => touchField('date'),
+              },
+            }}
           />
 
           <TextField
@@ -327,8 +511,11 @@ const Expenses = () => {
             type="number"
             value={form.amount}
             onChange={(e) => updateForm({ amount: e.target.value })}
+            onBlur={() => touchField('amount')}
             fullWidth
             required
+            error={!!formErrors.amount && touched.amount}
+            helperText={touched.amount ? formErrors.amount : ''}
             inputProps={{ step: '0.01', min: '0' }}
             sx={fieldSx}
           />
@@ -343,7 +530,21 @@ const Expenses = () => {
             placeholder="Enter expense description..."
             sx={fieldSx}
           />
-          <FileUpload label="Receipt" value={receiptFile} onChange={setReceiptFile} accept="image/*" />
+          <FileUpload
+            label="Receipt"
+            value={receiptFile}
+            onChange={(value) => {
+              setReceiptFile(value)
+              if (touched.receipt) {
+                const nextErrors = validateExpenseForm(form, value)
+                setFormErrors((prev) => ({ ...prev, receipt: nextErrors.receipt }))
+              }
+            }}
+            onBlur={() => touchField('receipt')}
+            accept="image/*"
+            required
+            error={touched.receipt ? formErrors.receipt : ''}
+          />
         </DrawerFormStack>
       </RightDrawer>
 
@@ -356,61 +557,51 @@ const Expenses = () => {
         footer={<Button onClick={() => setViewExpense(null)} sx={{ height: 44 }}>Close</Button>}
       >
         {viewExpense && (
-  <DrawerFormStack>
-    <Box
-      sx={{
-        p: 2,
-        border: '1px solid #e2e8f0',
-        borderRadius: 1,
-        bgcolor: '#fafbfc',
-      }}
-    >
-      <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Type:</strong> {TYPE_LABELS[viewExpense.type] || viewExpense.type}
-      </Typography>
-
-      <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Date:</strong> {formatDate(viewExpense.date)}
-      </Typography>
-
-      <Typography variant="body2" sx={{ mb: 1 }}>
-        <strong>Amount:</strong> {formatCurrency(viewExpense.amount)}
-      </Typography>
-
-      <Typography variant="body2" sx={{ mb: 2 }}>
-        <strong>Description:</strong> {viewExpense.description || '—'}
-      </Typography>
-      {getImageSrc(viewExpense.receipt) ? (
-  <Box sx={{ mt: 2 }}>
-    <Typography variant="body2" sx={{ mb: 1 }}>
-      <strong>Receipt:</strong>
-    </Typography>
-    <Box
-      component="img"
-      src={getImageSrc(viewExpense.receipt)}
-      alt="Receipt"
-      sx={{
-        width: '100%',
-        maxHeight: 260,
-        objectFit: 'contain',
-        border: '1px solid #e2e8f0',
-        borderRadius: 1,
-        bgcolor: '#f8fafc',
-      }}
-    />
-  </Box>
-) : (
-  <Typography variant="body2" sx={{ mt: 2 }}>
-    <strong>Receipt:</strong> —
-  </Typography>
-)}
-
-      
-
-      
-        
-    </Box>
-  </DrawerFormStack>
+          <DrawerFormStack>
+            <Box sx={{ p: 2, border: '1px solid #e2e8f0', borderRadius: 1, bgcolor: '#fafbfc' }}>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                <strong>Type:</strong> {TYPE_LABELS[viewExpense.type] || viewExpense.type}
+              </Typography>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                <strong>Date:</strong> {formatDate(viewExpense.date)}
+              </Typography>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                <strong>Amount:</strong> {formatCurrency(viewExpense.amount)}
+              </Typography>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                <strong>Description:</strong> {viewExpense.description || '—'}
+              </Typography>
+              {viewExpense.createdBy && (
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  <strong>Created By:</strong> {viewExpense.createdBy}
+                </Typography>
+              )}
+              {getImageSrc(viewExpense.receipt) ? (
+                <Box sx={{ mt: 2 }}>
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    <strong>Receipt:</strong>
+                  </Typography>
+                  <Box
+                    component="img"
+                    src={getImageSrc(viewExpense.receipt)}
+                    alt="Receipt"
+                    sx={{
+                      width: '100%',
+                      maxHeight: 260,
+                      objectFit: 'contain',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 1,
+                      bgcolor: '#f8fafc',
+                    }}
+                  />
+                </Box>
+              ) : (
+                <Typography variant="body2" sx={{ mt: 2 }}>
+                  <strong>Receipt:</strong> —
+                </Typography>
+              )}
+            </Box>
+          </DrawerFormStack>
         )}
       </RightDrawer>
 

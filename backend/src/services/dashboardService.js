@@ -1,4 +1,5 @@
 const { query } = require('../config/db')
+const { getTotalIncome } = require('./incomeService')
 const getDashboardStats = async () => {
   const [[bedStats]] = await query(`
     SELECT
@@ -50,6 +51,8 @@ const getDashboardStats = async () => {
     FROM monthly_payments WHERE status IN ('pending', 'partial')
   `)
 
+  const totalIncome = await getTotalIncome()
+
   return {
     totalFloors: Number(floorStats.totalFloors),
     totalRooms: Number(roomStats.totalRooms),
@@ -66,6 +69,7 @@ const getDashboardStats = async () => {
     monthlyCollections: Number(monthlyCollection.monthlyCollections),
     pendingRentAmount: Number(pendingRent.pendingRentAmount),
     revenue: Number(monthlyCollection.monthlyCollections) + Number(pendingStats.pendingPayments),
+    totalIncome,
   }
 }
 

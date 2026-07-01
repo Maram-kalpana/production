@@ -127,11 +127,9 @@ export const compactDateFilterSx = {
 }
 
 export const expenseFilterFieldSx = {
-  ...compactDateFilterSx,
-  flex: '0 0 auto',
-  width: { xs: 130, sm: 150 },
-  minWidth: { xs: 120, sm: 140 },
-  maxWidth: 150,
+  ...fieldSx,
+  width: '100%',
+  minWidth: 0,
 }
 
 export const toolbarButtonSx = {

@@ -110,11 +110,11 @@ export const loadBookings = async (dispatch) => {
   return data
 }
 
-export const loadExpenses = async (dispatch) => {
-  const data = await expensesApi.list()
+export const loadExpenses = async (dispatch, params = {}) => {
+  const data = await expensesApi.list(params)
   const list = Array.isArray(data) ? data : (data?.list ?? data?.data ?? [])
   dispatch(setExpensesList(list))
-  return list
+  return data
 }
 
 export const loadMonthlyPayments = async (dispatch) => {
@@ -159,7 +159,7 @@ export const loadAllData = async (dispatch) => {
     loadRooms(dispatch),
     loadCustomers(dispatch),
     loadBookings(dispatch),
-    loadExpenses(dispatch),
+    loadExpenses(dispatch, { limit: 500 }),
     loadMonthlyPayments(dispatch),
   ])
 }

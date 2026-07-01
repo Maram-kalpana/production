@@ -14,6 +14,9 @@ const FileUpload = ({
   accept = ACCEPTED,
   enableCamera = true,
   captureMode = 'environment',
+  required = false,
+  error = '',
+  onBlur,
 }) => {
   const fileInputRef = useRef(null)
   const cameraInputRef = useRef(null)
@@ -41,7 +44,8 @@ const FileUpload = ({
       type: file.type || 'image/jpeg',
       preview: previewUrl,
     })
-  }, [onChange])
+    onBlur?.()
+  }, [onChange, onBlur])
 
   const handleFile = (file) => {
     if (!file) return
@@ -53,11 +57,13 @@ const FileUpload = ({
       applySelection(file, previewUrl)
     } else {
       onChange({ file, name: file.name, type: file.type, preview: null })
+      onBlur?.()
     }
   }
 
   const handleRemove = () => {
     onChange(null)
+    onBlur?.()
     if (fileInputRef.current) fileInputRef.current.value = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
   }
@@ -204,8 +210,8 @@ setTimeout(() => {
 
   return (
     <Box sx={{ minWidth: 0, maxWidth: '100%' }}>
-      <Typography variant="body2" sx={{ fontWeight: 600, color: '#475569', mb: 1 }}>
-        {label}
+      <Typography variant="body2" sx={{ fontWeight: 600, color: error ? '#d32f2f' : '#475569', mb: 1 }}>
+        {label}{required ? ' *' : ''}
       </Typography>
 
       <input ref={fileInputRef} type="file" accept={accept} hidden
@@ -217,7 +223,7 @@ setTimeout(() => {
       <canvas ref={canvasRef} hidden />
 
       {!hasSelection ? (
-        <Box sx={{ border: '2px dashed #cbd5e1', borderRadius: 2, p: 2, textAlign: 'center' }}>
+        <Box sx={{ border: `2px dashed ${error ? '#d32f2f' : '#cbd5e1'}`, borderRadius: 2, p: 2, textAlign: 'center' }}>
           <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1, justifyContent: 'center' }}>
             {enableCamera && (
               <Button type="button" variant="contained" startIcon={<Camera size={16} />} onClick={openCamera}
@@ -259,6 +265,12 @@ setTimeout(() => {
             <IconButton size="small" color="error" onClick={handleRemove}><X size={16} /></IconButton>
           </Box>
         </Box>
+      )}
+
+      {error && (
+        <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.75 }}>
+          {error}
+        </Typography>
       )}
 
 {cameraOpen && (

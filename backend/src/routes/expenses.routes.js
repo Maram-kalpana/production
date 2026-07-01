@@ -8,15 +8,21 @@ const router = Router()
 
 router.use(authenticate, anyAdmin)
 
+router.get('/pdf', expenseController.downloadPdf)
 router.get('/', expenseController.list)
 router.get('/:id', expenseController.getOne)
 router.post('/', [
-  body('type').optional().trim(),
-  body('amount').isNumeric(),
-  body('date').notEmpty(),
+  body('type').trim().notEmpty().withMessage('Expense type is required'),
+  body('date').notEmpty().withMessage('Date is required'),
+  body('amount').notEmpty().withMessage('Amount is required'),
   validate,
 ], expenseController.create)
-router.put('/:id', expenseController.update)
+router.put('/:id', [
+  body('type').optional().trim().notEmpty().withMessage('Expense type is required'),
+  body('date').optional().notEmpty().withMessage('Date is required'),
+  body('amount').optional().notEmpty().withMessage('Amount is required'),
+  validate,
+], expenseController.update)
 router.delete('/:id', expenseController.remove)
 
 module.exports = router

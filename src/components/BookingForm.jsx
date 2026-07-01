@@ -2,30 +2,31 @@ import { useState, useEffect, useMemo } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { TextField, Button, MenuItem, Typography, Box } from '@mui/material'
 import dayjs from 'dayjs'
+import toast from 'react-hot-toast'
 import { formatCurrency, parseDurationInput } from '../utils/helpers'
 import { resolveImageForSubmit } from '../utils/fileHelpers'
-import { getVacantFloors, getVacantRooms, getVacantBedsForRoom, filterVacantBeds, enrichBedsWithRooms, normId } from '../utils/vacancyHelpers'
+import { getVacantFloors, getVacantRooms, getVacantBedsForRoom, filterVacantBeds, enrichBedsWithRooms } from '../utils/vacancyHelpers'
 import { fieldSx, primaryButtonSx, drawerFormStackSx, amountFieldSx, drawerSectionSx, drawerSelectMenuProps } from '../utils/layout'
+import { rhfRequired, rhfMobileRules, rhfAadhaarRules, rhfPanRules, validateRequiredUpload } from '../utils/validators'
 import DateTimeSplitField, { combineDateAndTime } from './DateTimeSplitField'
 import DatePickerField from './DatePickerField'
 import FileUpload from './FileUpload'
+import FormField from './FormField'
 import PaymentStatusSelect from './PaymentStatusSelect'
 
 const paymentTypes = ['Cash', 'UPI', 'Card', 'Bank Transfer']
 
 const BookingForm = ({ floors, rooms, beds, onSubmit, onCancel, loading = false }) => {
-  const [photoFile, setPhotoFile] = useState(null);
-
-useEffect(() => {
-    console.log("photoFile changed");
-    console.log(photoFile);
-}, [photoFile]);
+  const [photoFile, setPhotoFile] = useState(null)
   const [aadhaarFile, setAadhaarFile] = useState(null)
   const [aadhaarBackFile, setAadhaarBackFile] = useState(null)
+  const [fileErrors, setFileErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
 
   const now = dayjs()
   const { control, handleSubmit, watch, setValue, reset, formState: { errors } } = useForm({
+    mode: 'onBlur',
+    reValidateMode: 'onChange',
     defaultValues: {
       name: '', phone: '', address: '', city: '', state: '',
       aadhaar: '', pan: '', floorId: '', roomId: '', bedId: '',
@@ -50,7 +51,6 @@ useEffect(() => {
   const { duration, stayType: parsedStayType } = parseDurationInput(durationRaw)
   const advancePaid = Number(watch('advancePaid')) || 0
   const totalAmount = Number(watch('totalAmount')) || 0
-  const paymentStatus = watch('paymentStatus')
   const checkInDate = watch('checkInDate')
   const checkInTime = watch('checkInTime')
 
@@ -84,21 +84,73 @@ useEffect(() => {
     else if (balanceAmount > 0) setValue('paymentStatus', 'pending')
   }, [balanceAmount, totalAmount, setValue])
 
+  const clearFileError = (key) => {
+    setFileErrors((prev) => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const validateFiles = () => {
+    const nextErrors = {}
+    const photoResult = validateRequiredUpload(photoFile)
+    if (photoResult !== true) nextErrors.photo = photoResult
+    const aadhaarResult = validateRequiredUpload(aadhaarFile)
+    if (aadhaarResult !== true) nextErrors.aadhaarFront = aadhaarResult
+    const aadhaarBackResult = validateRequiredUpload(aadhaarBackFile)
+    if (aadhaarBackResult !== true) nextErrors.aadhaarBack = aadhaarBackResult
+    setFileErrors(nextErrors)
+    return Object.keys(nextErrors).length === 0
+  }
+
   const handleFormSubmit = async (data) => {
-    if (!data.floorId || !data.roomId || !data.bedId) return
-    if (!selectedBedData || !filterVacantBeds([selectedBedData]).length) return
+    console.log('[BookingForm] handleFormSubmit called', { bedId: data.bedId, floorId: data.floorId, roomId: data.roomId })
+
+    console.log('[BookingForm] before validateFiles()')
+    const filesValid = validateFiles()
+    console.log('[BookingForm] after validateFiles()', { filesValid, fileErrors })
+    if (!filesValid) {
+      toast.error('Please upload all required documents')
+      throw new Error('Required document uploads are missing')
+    }
+
+    if (!data.floorId || !data.roomId || !data.bedId) {
+      console.warn('[BookingForm] missing floor/room/bed selection', data)
+      toast.error('Please select floor, room, and bed')
+      throw new Error('Floor, room, and bed are required')
+    }
+
+    if (!selectedBedData || !filterVacantBeds([selectedBedData]).length) {
+      console.warn('[BookingForm] selected bed unavailable', { selectedBed: data.bedId, selectedBedData })
+      toast.error('Selected bed is no longer available. Please choose another bed.')
+      throw new Error('Selected bed is not available')
+    }
+
+    if (typeof onSubmit !== 'function') {
+      console.error('[BookingForm] onSubmit prop is not a function', typeof onSubmit)
+      toast.error('Booking form is misconfigured. Please refresh the page.')
+      throw new Error('onSubmit prop is not a function')
+    }
 
     setSubmitting(true)
     try {
+      console.log('[BookingForm] before Promise.all image uploads')
       const [photo, aadhaarDoc, aadhaarBack] = await Promise.all([
         resolveImageForSubmit(photoFile, null, 'photo'),
         resolveImageForSubmit(aadhaarFile, null, 'aadhaarFront'),
         resolveImageForSubmit(aadhaarBackFile, null, 'aadhaarBack'),
       ])
+      console.log('[BookingForm] after image uploads', { photo: !!photo, aadhaarDoc: !!aadhaarDoc, aadhaarBack: !!aadhaarBack })
+
+      if (!photo || !aadhaarDoc || !aadhaarBack) {
+        toast.error('Image upload failed. Please re-upload all documents.')
+        throw new Error('One or more image uploads did not return a URL')
+      }
 
       const checkInDateTime = combineDateAndTime(data.checkInDate, data.checkInTime)
-
-      await onSubmit({
+      const payload = {
         ...data,
         stayType: parsedStayType,
         duration: duration || 1,
@@ -119,14 +171,26 @@ useEffect(() => {
         paymentStatus: balanceAmount > 0
           ? (data.balancePaymentStatus === 'completed' ? 'completed' : 'pending')
           : (data.paymentStatus === 'completed' ? 'completed' : 'pending'),
-      })
+      }
+
+      console.log('[BookingForm] before onSubmit()', { bedId: payload.bedId, hasPhoto: !!payload.photo })
+      await onSubmit(payload)
+      console.log('[BookingForm] after onSubmit() success')
 
       reset()
       setPhotoFile(null)
       setAadhaarFile(null)
       setAadhaarBackFile(null)
+      setFileErrors({})
     } catch (err) {
-      console.error('Booking submit error:', err)
+      console.error('[BookingForm] submit error:', err)
+      console.error(err.stack)
+      toast.error(
+        err.response?.data?.message
+        || err.response?.data?.error
+        || err.message
+        || 'Booking creation failed',
+      )
       throw err
     } finally {
       setSubmitting(false)
@@ -134,7 +198,10 @@ useEffect(() => {
   }
 
   return (
-    <Box component="form" onSubmit={handleSubmit(handleFormSubmit)} sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0, maxWidth: '100%', width: '100%' }}>
+    <Box component="form" onSubmit={handleSubmit(handleFormSubmit, (fieldErrors) => {
+      console.warn('[BookingForm] react-hook-form validation failed', fieldErrors)
+      toast.error('Please fix the highlighted fields before saving')
+    })} sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0, maxWidth: '100%', width: '100%' }}>
       {loading && (
         <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 1 }}>
           Loading available beds...
@@ -147,24 +214,46 @@ useEffect(() => {
       )}
 
       <Section title="Customer Information">
-        <Field control={control} name="name" label="Full Name" rules={{ required: 'Name is required' }} errors={errors} />
-        <Field control={control} name="phone" label="Phone Number" rules={{ required: 'Phone is required' }} errors={errors} />
-        <Field control={control} name="address" label="Address" rules={{ required: 'Address is required' }} errors={errors} />
-        <Field control={control} name="city" label="City" rules={{ required: 'City is required' }} errors={errors} />
-        <Field control={control} name="state" label="State" rules={{ required: 'State is required' }} errors={errors} />
+        <FormField control={control} name="name" label="Full Name" rules={rhfRequired('Name')} errors={errors} required />
+        <FormField control={control} name="phone" label="Mobile Number" rules={rhfMobileRules} errors={errors} required inputType="mobile" />
+        <FormField control={control} name="address" label="Address" rules={rhfRequired('Address')} errors={errors} required />
+        <FormField control={control} name="city" label="City" rules={rhfRequired('City')} errors={errors} required />
+        <FormField control={control} name="state" label="State" rules={rhfRequired('State')} errors={errors} required />
       </Section>
 
       <Section title="Identity Information">
-        <Field control={control} name="aadhaar" label="Aadhaar Number" rules={{ required: 'Aadhaar is required', minLength: { value: 12, message: 'Must be 12 digits' } }} errors={errors} />
-        <Field control={control} name="pan" label="PAN Number" rules={{ required: 'PAN is required' }} errors={errors} />
+        <FormField control={control} name="aadhaar" label="Aadhaar Number" rules={rhfAadhaarRules} errors={errors} required inputType="aadhaar" />
+        <FormField control={control} name="pan" label="PAN Number" rules={rhfPanRules} errors={errors} required inputType="pan" />
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Photo" value={photoFile} onChange={setPhotoFile} accept="image/*" captureMode="user" />
+          <FileUpload
+            label="Photo"
+            value={photoFile}
+            onChange={(value) => { setPhotoFile(value); clearFileError('photo') }}
+            accept="image/*"
+            captureMode="user"
+            required
+            error={fileErrors.photo}
+          />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Aadhaar Front" value={aadhaarFile} onChange={setAadhaarFile} accept="image/*" />
+          <FileUpload
+            label="Aadhaar Front"
+            value={aadhaarFile}
+            onChange={(value) => { setAadhaarFile(value); clearFileError('aadhaarFront') }}
+            accept="image/*"
+            required
+            error={fileErrors.aadhaarFront}
+          />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <FileUpload label="Aadhaar Back" value={aadhaarBackFile} onChange={setAadhaarBackFile} accept="image/*" />
+          <FileUpload
+            label="Aadhaar Back"
+            value={aadhaarBackFile}
+            onChange={(value) => { setAadhaarBackFile(value); clearFileError('aadhaarBack') }}
+            accept="image/*"
+            required
+            error={fileErrors.aadhaarBack}
+          />
         </Box>
       </Section>
 
@@ -175,6 +264,7 @@ useEffect(() => {
             select
             fullWidth
             label="Floor"
+            required
             error={!!errors.floorId}
             helperText={errors.floorId?.message || (vacantFloors.length === 0 ? 'No floors with vacant beds' : '')}
             sx={fieldSx}
@@ -196,6 +286,7 @@ useEffect(() => {
             select
             fullWidth
             label="Room"
+            required
             disabled={!selectedFloor}
             error={!!errors.roomId}
             helperText={
@@ -229,6 +320,7 @@ useEffect(() => {
             select
             fullWidth
             label="Bed"
+            required
             disabled={!selectedRoom}
             error={!!errors.bedId}
             helperText={
@@ -262,6 +354,7 @@ useEffect(() => {
               {...field}
               fullWidth
               label="Duration"
+              required
               placeholder="e.g. 3 Days, 2 Weeks"
               error={!!errors.duration}
               helperText={errors.duration?.message}
@@ -354,12 +447,6 @@ const Section = ({ title, children }) => (
     <Typography variant="subtitle2" sx={{ fontFamily: 'Poppins', fontWeight: 600, mb: 1, color: '#0f172a', fontSize: '0.8125rem' }}>{title}</Typography>
     <Box sx={drawerFormStackSx}>{children}</Box>
   </Box>
-)
-
-const Field = ({ control, name, label, rules, errors, type = 'text' }) => (
-  <Controller name={name} control={control} rules={rules} render={({ field }) => (
-    <TextField {...field} label={label} type={type} fullWidth error={!!errors[name]} helperText={errors[name]?.message} sx={fieldSx} />
-  )} />
 )
 
 export default BookingForm

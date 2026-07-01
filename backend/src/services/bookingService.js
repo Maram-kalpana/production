@@ -1,5 +1,6 @@
 const { query, getConnection } = require('../config/db')
 const { generateId } = require('../utils/helpers')
+const { validateCustomerIdentity } = require('../utils/validators')
 const toDateTimeOrNull = (value) => (value && value !== '' ? value : null)
 
 const BOOKING_WITH_CUSTOMER_SELECT = `
@@ -85,6 +86,8 @@ const listBookings = async ({ status, search, checkInDate, paymentStatus, role }
 }
 
 const createBooking = async (data) => {
+  validateCustomerIdentity(data, { requireImages: true })
+
   const conn = await getConnection()
   try {
     await conn.beginTransaction()
@@ -164,6 +167,10 @@ const createBooking = async (data) => {
 }
 
 const updateBooking = async (id, data) => {
+  if (data.customerId && (data.name || data.customerName || data.phone || data.aadhaar || data.pan)) {
+    validateCustomerIdentity(data, { requireImages: false })
+  }
+
   const conn = await getConnection()
   try {
     await conn.beginTransaction()

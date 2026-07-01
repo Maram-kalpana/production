@@ -5,6 +5,7 @@ import DateTimeSplitField, { splitDateTime } from './DateTimeSplitField'
 import PaymentStatusSelect from './PaymentStatusSelect'
 import { getVacantFloors, getVacantRooms, getVacantBedsForRoom, filterVacantBeds } from '../utils/vacancyHelpers'
 import { formatCurrency } from '../utils/helpers'
+import { sanitizeDigits, sanitizePan } from '../utils/validators'
 import { fieldSx, drawerFormStackSx, amountFieldSx, drawerSectionSx, drawerSelectMenuProps } from '../utils/layout'
 
 const paymentTypes = ['Cash', 'UPI', 'Card', 'Bank Transfer']
@@ -17,6 +18,57 @@ const Section = ({ title, children }) => (
   </Box>
 )
 
+const ValidatedField = ({
+  label,
+  value,
+  onChange,
+  error,
+  required = false,
+  inputType = 'text',
+  onBlur,
+  ...rest
+}) => {
+  const handleChange = (event) => {
+    const raw = event.target.value
+    if (inputType === 'mobile' || inputType === 'aadhaar') {
+      onChange(sanitizeDigits(raw, inputType === 'mobile' ? 10 : 12))
+      return
+    }
+    if (inputType === 'pan') {
+      onChange(sanitizePan(raw))
+      return
+    }
+    onChange(raw)
+  }
+
+  const inputProps = {}
+  if (inputType === 'mobile' || inputType === 'aadhaar') {
+    inputProps.inputMode = 'numeric'
+    inputProps.maxLength = inputType === 'mobile' ? 10 : 12
+  }
+  if (inputType === 'pan') {
+    inputProps.maxLength = 10
+    inputProps.style = { textTransform: 'uppercase' }
+  }
+
+  return (
+    <TextField
+      fullWidth
+      label={label}
+      value={value ?? ''}
+      onChange={handleChange}
+      onBlur={onBlur}
+      required={required}
+      error={!!error}
+      helperText={error}
+      sx={fieldSx}
+      size="small"
+      inputProps={inputProps}
+      {...rest}
+    />
+  )
+}
+
 const BookingEditForm = ({
   booking,
   floors,
@@ -24,6 +76,8 @@ const BookingEditForm = ({
   beds,
   form,
   onChange,
+  errors = {},
+  onBlurField,
 }) => {
   const vacantBedsList = useMemo(() => filterVacantBeds(beds), [beds])
 
@@ -49,16 +103,16 @@ const BookingEditForm = ({
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Section title="Customer Information">
-        <TextField fullWidth label="Full Name" value={form.name} onChange={(e) => onChange({ name: e.target.value })} sx={fieldSx} size="small" />
-        <TextField fullWidth label="Phone" value={form.phone} onChange={(e) => onChange({ phone: e.target.value })} sx={fieldSx} size="small" />
-        <TextField fullWidth label="Address" value={form.address} onChange={(e) => onChange({ address: e.target.value })} sx={fieldSx} size="small" />
-        <TextField fullWidth label="City" value={form.city} onChange={(e) => onChange({ city: e.target.value })} sx={fieldSx} size="small" />
-        <TextField fullWidth label="State" value={form.state} onChange={(e) => onChange({ state: e.target.value })} sx={fieldSx} size="small" />
+        <ValidatedField label="Full Name" value={form.name} onChange={(v) => onChange({ name: v })} error={errors.name} required onBlur={() => onBlurField?.('name')} />
+        <ValidatedField label="Mobile Number" value={form.phone} onChange={(v) => onChange({ phone: v })} error={errors.phone} required inputType="mobile" onBlur={() => onBlurField?.('phone')} />
+        <ValidatedField label="Address" value={form.address} onChange={(v) => onChange({ address: v })} error={errors.address} required onBlur={() => onBlurField?.('address')} />
+        <ValidatedField label="City" value={form.city} onChange={(v) => onChange({ city: v })} error={errors.city} required onBlur={() => onBlurField?.('city')} />
+        <ValidatedField label="State" value={form.state} onChange={(v) => onChange({ state: v })} error={errors.state} required onBlur={() => onBlurField?.('state')} />
       </Section>
 
       <Section title="Identity Information">
-        <TextField fullWidth label="Aadhaar Number" value={form.aadhaar} onChange={(e) => onChange({ aadhaar: e.target.value })} sx={fieldSx} size="small" />
-        <TextField fullWidth label="PAN Number" value={form.pan} onChange={(e) => onChange({ pan: e.target.value })} sx={fieldSx} size="small" />
+        <ValidatedField label="Aadhaar Number" value={form.aadhaar} onChange={(v) => onChange({ aadhaar: v })} error={errors.aadhaar} required inputType="aadhaar" onBlur={() => onBlurField?.('aadhaar')} />
+        <ValidatedField label="PAN Number" value={form.pan} onChange={(v) => onChange({ pan: v })} error={errors.pan} required inputType="pan" onBlur={() => onBlurField?.('pan')} />
       </Section>
 
       <Section title="Booking Information">

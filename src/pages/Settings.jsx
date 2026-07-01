@@ -8,6 +8,7 @@ import { updateSettings } from '../redux/slices/uiSlice'
 import { settingsApi } from '../services/endpoints'
 import { fieldSx, primaryButtonSx } from '../utils/layout'
 import { displayValue } from '../utils/helpers'
+import { sanitizeDigits, validateSettingsForm } from '../utils/validators'
 import toast from 'react-hot-toast'
 
 const defaultSettings = {
@@ -35,6 +36,8 @@ const Settings = () => {
   const { settings } = useUI()
   const dispatch = useAppDispatch()
   const [form, setForm] = useState({ ...defaultSettings, ...settings })
+  const [formErrors, setFormErrors] = useState({})
+  const [touched, setTouched] = useState({})
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -49,9 +52,23 @@ const Settings = () => {
       .finally(() => setLoading(false))
   }, [dispatch])
 
-  const updateField = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))
+  const updateField = (key) => (e) => {
+    const value = key === 'phone' ? sanitizeDigits(e.target.value, 10) : e.target.value
+    setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const touchField = (field) => {
+    setTouched((prev) => ({ ...prev, [field]: true }))
+    const errors = validateSettingsForm(form)
+    setFormErrors((prev) => ({ ...prev, [field]: errors[field] }))
+  }
 
   const handleSave = async () => {
+    const errors = validateSettingsForm(form)
+    setFormErrors(errors)
+    setTouched({ hotelName: true, phone: true })
+    if (Object.keys(errors).length) return
+
     try {
       const saved = await settingsApi.update(form)
       dispatch(updateSettings(saved || form))
@@ -69,13 +86,37 @@ const Settings = () => {
             <Box sx={{ display: 'flex', height: 36, width: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 2, bgcolor: '#eff6ff', color: '#2563eb' }}>
               <Building2 size={18} />
             </Box>
-            <Typography variant="h6" sx={{ fontFamily: 'Poppins', fontWeight: 600, fontSize: '1rem' }}>Hotel Information</Typography>
+            <Typography variant="h6" sx={{ fontFamily: 'Poppins', fontWeight: 600, fontSize: '1rem' }}>Hostel Information</Typography>
           </Box>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <TextField label="Hotel Name" fullWidth disabled={loading} value={form.hotelName} onChange={updateField('hotelName')} sx={settingsFieldSx} InputLabelProps={{ shrink: true }} />
+            <TextField
+              label="Hostel Name"
+              fullWidth
+              required
+              disabled={loading}
+              value={form.hotelName}
+              onChange={updateField('hotelName')}
+              onBlur={() => touchField('hotelName')}
+              error={!!formErrors.hotelName && touched.hotelName}
+              helperText={touched.hotelName ? formErrors.hotelName : ''}
+              sx={settingsFieldSx}
+              InputLabelProps={{ shrink: true }}
+            />
             <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-              <TextField label="Phone" fullWidth disabled={loading} value={form.phone} onChange={updateField('phone')} sx={settingsFieldSx} InputLabelProps={{ shrink: true }} />
+              <TextField
+                label="Mobile Number"
+                fullWidth
+                disabled={loading}
+                value={form.phone}
+                onChange={updateField('phone')}
+                onBlur={() => touchField('phone')}
+                error={!!formErrors.phone && touched.phone}
+                helperText={touched.phone ? formErrors.phone : ''}
+                inputProps={{ inputMode: 'numeric', maxLength: 10 }}
+                sx={settingsFieldSx}
+                InputLabelProps={{ shrink: true }}
+              />
               <TextField label="Email" fullWidth disabled={loading} value={form.email} onChange={updateField('email')} sx={settingsFieldSx} InputLabelProps={{ shrink: true }} />
             </Box>
             <TextField label="GST Number" fullWidth disabled={loading} value={form.gstNumber} onChange={updateField('gstNumber')} sx={settingsFieldSx} InputLabelProps={{ shrink: true }} />
